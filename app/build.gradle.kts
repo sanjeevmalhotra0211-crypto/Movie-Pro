@@ -11,7 +11,7 @@ android {
         minSdk = 24
         targetSdk = 34
         versionCode = (project.findProperty("VERSION_CODE") as String?)?.toIntOrNull() ?: 1
-        versionName = "1.0.0"
+        versionName = "1.1.0"
         val base = (project.findProperty("API_BASE_URL") as String?) ?: "https://example.com/"
         buildConfigField("String", "API_BASE", "\"${if (base.endsWith("/")) base else "$base/"}\"")
     }
