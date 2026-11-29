@@ -42,7 +42,7 @@ fun ProjectsScreen(store: Store, tick: Int, bump: () -> Unit, open: (Long) -> Un
     val projects = remember(tick) { store.projects() }
     var del by remember { mutableStateOf<Project?>(null) }
     Column(Modifier.fillMaxSize().padding(16.dp)) {
-        TopBar("Mere Projects", back)
+        Text("Mere Projects", fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 12.dp))
         if (projects.isEmpty()) Text("Abhi koi project nahi hai. Home par jaakar Movie Upload karo.", color = Muted)
         LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             items(projects) { p ->

@@ -52,7 +52,14 @@ class Store(ctx: Context) {
         get() = sp.getBoolean("notif", true)
         set(v) { sp.edit().putBoolean("notif", v).apply() }
 
-    fun logout() { sp.edit().remove("token").remove("name").remove("coins").apply() }
+    var lastNotif: Int
+        get() = sp.getInt("lastNotif", 0)
+        set(v) { sp.edit().putInt("lastNotif", v).apply() }
+    var seenNotif: Int
+        get() = sp.getInt("seenNotif", 0)
+        set(v) { sp.edit().putInt("seenNotif", v).apply() }
+
+    fun logout() { sp.edit().remove("token").remove("name").remove("coins").remove("lastNotif").remove("seenNotif").apply() }
 
     fun projects(): MutableList<Project> {
         val arr = JSONArray(sp.getString("projects", "[]"))
@@ -120,26 +127,32 @@ object Api {
             val code = conn.responseCode
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             val text = stream?.bufferedReader()?.use { it.readText() } ?: "{}"
-            val j = try { JSONObject(text) } catch (e: Exception) { JSONObject().put("error", "Server se galat jawab aaya") }
+            val j = try { JSONObject(text) } catch (e: Exception) { JSONObject().put("error", "Server ka jawab galat hai (HTTP $code): " + text.trim().take(160)) }
             if (code !in 200..299 && !j.has("error")) j.put("error", "Error $code")
             j
-        } catch (e: Exception) { JSONObject().put("error", "Internet ya server ki problem hai") }
+        } catch (e: Exception) { JSONObject().put("error", "Internet ya server ki problem hai: " + (e.message ?: "")) }
     }
     suspend fun post(r: String, body: JSONObject, token: String? = null) = withContext(Dispatchers.IO) { call("r=$r", "POST", body, token) }
     suspend fun get(r: String, token: String?) = withContext(Dispatchers.IO) { call("r=$r", "GET", null, token) }
 }
 
 object Notifier {
-    fun done(ctx: Context, store: Store, text: String) {
+    fun show(ctx: Context, store: Store, title: String, text: String, id: Int = (System.currentTimeMillis() % 100000).toInt()) {
         if (!store.notif) return
         if (Build.VERSION.SDK_INT >= 26) {
             val ch = NotificationChannel("msp", "MovieShorts", NotificationManager.IMPORTANCE_DEFAULT)
             ctx.getSystemService(NotificationManager::class.java).createNotificationChannel(ch)
         }
-        val n = NotificationCompat.Builder(ctx, "msp").setSmallIcon(android.R.drawable.stat_sys_download_done)
-            .setContentTitle("MovieShorts Pro").setContentText(text).setAutoCancel(true).build()
-        try { NotificationManagerCompat.from(ctx).notify((System.currentTimeMillis() % 100000).toInt(), n) } catch (e: SecurityException) { }
+        val open = android.app.PendingIntent.getActivity(
+            ctx, 0, android.content.Intent(ctx, MainActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val n = NotificationCompat.Builder(ctx, "msp").setSmallIcon(android.R.drawable.stat_notify_chat)
+            .setContentTitle(title).setContentText(text).setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setContentIntent(open).setAutoCancel(true).build()
+        try { NotificationManagerCompat.from(ctx).notify(id, n) } catch (e: SecurityException) { }
     }
+    fun done(ctx: Context, store: Store, text: String) = show(ctx, store, "MovieShorts Pro", text)
 }
 
 object Exporter {
@@ -178,13 +191,6 @@ object Exporter {
 suspend fun exportClip(ctx: Context, store: Store, p: Project, c: Clip): Result<File> {
     return try {
         val f = Exporter.export(ctx, p, c)
-        val r = Api.post("spend", JSONObject(), store.token)
-        if (r.has("error")) {
-            f.delete()
-            val m = if (r.optString("error") == "not enough coins") "Coins kam hain. Wallet se coins add karo." else r.optString("error")
-            return Result.failure(Exception(m))
-        }
-        store.coins = r.optInt("coins", store.coins)
         Exporter.saveToGallery(ctx, f)
         val all = store.projects()
         all.find { it.id == p.id }?.clips?.find { it.no == c.no }?.status = "exported"

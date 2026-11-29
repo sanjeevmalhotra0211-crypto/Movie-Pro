@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3Api::class)
+
 package com.movieshorts.pro
 
 import android.Manifest
@@ -23,7 +25,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.activity.ComponentActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.launch
+import org.json.JSONArray
 import org.json.JSONObject
 
 @Composable
@@ -35,6 +41,13 @@ fun WalletScreen(store: Store, back: () -> Unit) {
     var amount by remember { mutableStateOf("") }
     var utr by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    var cfAmount by remember { mutableStateOf("100") }
+    val act = ctx as? ComponentActivity
+    DisposableEffect(act) {
+        val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_RESUME) reload++ }
+        act?.lifecycle?.addObserver(obs)
+        onDispose { act?.lifecycle?.removeObserver(obs) }
+    }
     LaunchedEffect(reload) {
         val r = Api.get("wallet", store.token)
         data = r
@@ -49,6 +62,25 @@ fun WalletScreen(store: Store, back: () -> Unit) {
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(CardC).padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("🪙 ${d.optInt("coins")}", fontSize = 34.sp, fontWeight = FontWeight.Bold, color = Cyan)
                 Text("Coins balance", color = Muted)
+            }
+            if (d.optBoolean("cashfree")) {
+                Text("Online payment (Cashfree)", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                Text("UPI, card ya netbanking se turant coins. ₹1 = ${d.optInt("coins_per_inr")} coins.", color = Muted, fontSize = 13.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (a in listOf("50", "100", "200", "500")) FilterChip(selected = cfAmount == a, onClick = { cfAmount = a }, label = { Text("₹$a") })
+                }
+                Field(cfAmount, { cfAmount = it }, "Amount (₹)", KeyboardType.Decimal)
+                Button(onClick = {
+                    scope.launch {
+                        busy = true
+                        val r = Api.post("cashfree_create", JSONObject().put("amount", cfAmount.toDoubleOrNull() ?: 0.0), store.token)
+                        busy = false
+                        if (r.has("error")) Toast.makeText(ctx, r.optString("error"), Toast.LENGTH_LONG).show()
+                        else ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(r.getString("pay_url"))))
+                    }
+                }, enabled = !busy, modifier = Modifier.fillMaxWidth().height(50.dp)) { Text("Cashfree se Pay karo") }
+                Text("Payment ke baad app par wapas aao, balance apne aap update ho jayega.", color = Muted, fontSize = 12.sp)
+                Spacer(Modifier.height(18.dp))
             }
             Spacer(Modifier.height(16.dp))
             Text("Coins kharido", fontWeight = FontWeight.Bold, fontSize = 17.sp)
@@ -92,7 +124,7 @@ fun SettingsScreen(store: Store, back: () -> Unit, logout: () -> Unit) {
         latest = r.optJSONObject("latest")?.optString("version") ?: ""
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
-        TopBar("Settings", back)
+        Text("Settings", fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 12.dp))
         Text(store.name, fontSize = 20.sp, fontWeight = FontWeight.Bold)
         Text("🪙 ${store.coins} coins", color = Cyan)
         Spacer(Modifier.height(16.dp))
@@ -111,5 +143,36 @@ fun SettingsScreen(store: Store, back: () -> Unit, logout: () -> Unit) {
         } else if (latest.isNotEmpty()) Text("Aapke paas latest version hai ✅", color = Color(0xFF4ADE80))
         Spacer(Modifier.height(24.dp))
         OutlinedButton(onClick = logout, modifier = Modifier.fillMaxWidth()) { Text("Logout") }
+    }
+}
+
+@Composable
+fun NotificationsScreen(store: Store, back: () -> Unit) {
+    var items by remember { mutableStateOf<JSONArray?>(null) }
+    LaunchedEffect(Unit) {
+        val r = Api.get("notifications&since=0", store.token)
+        val arr = r.optJSONArray("items") ?: JSONArray()
+        items = arr
+        if (arr.length() > 0) {
+            val mx = arr.getJSONObject(0).getInt("id")
+            store.seenNotif = mx
+            if (mx > store.lastNotif) store.lastNotif = mx
+        }
+    }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        TopBar("Notifications", back)
+        val list = items
+        if (list == null) CircularProgressIndicator(color = Cyan)
+        else if (list.length() == 0) Text("Abhi koi notification nahi hai.", color = Muted)
+        else for (i in 0 until list.length()) {
+            val o = list.getJSONObject(i)
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(CardC).padding(16.dp)) {
+                Text(o.optString("title"), fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                Spacer(Modifier.height(4.dp))
+                Text(o.optString("body"))
+                Spacer(Modifier.height(6.dp))
+                Text(o.optString("created_at"), color = Muted, fontSize = 11.sp)
+            }
+        }
     }
 }
